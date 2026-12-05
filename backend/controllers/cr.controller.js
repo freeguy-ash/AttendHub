@@ -6,8 +6,8 @@ const { expireOldSessions } = require('../services/attendanceService');
 
 // GET /cr/options  (CR, teacher, admin) - dropdown data
 exports.options = async (req, res) => {
-  const subjects = unwrap(await supabase.from('subjects').select('id, name').order('name'));
-  const sections = unwrap(await supabase.from('class_sections').select('id, name').order('name'));
+  const subjects = unwrap(await supabase.from('subjects').select('id, name, code').order('name'));
+  const sections = unwrap(await supabase.from('class_sections').select('id, name, year').order('name'));
   res.json({ subjects, sections });
 };
 
@@ -39,11 +39,12 @@ exports.dashboard = async (req, res) => {
   );
   let present = 0;
   let absent = 0;
+  const totalStudentsRes = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('section_id', cr.section_id);
+  const totalStudents = totalStudentsRes.count || 0;
   if (latest) {
     const p = await supabase.from('attendance').select('id', { count: 'exact', head: true }).eq('session_id', latest.id);
-    const t = await supabase.from('students').select('id', { count: 'exact', head: true }).eq('section_id', cr.section_id);
     present = p.count || 0;
-    absent = Math.max(0, (t.count || 0) - present);
+    absent = Math.max(0, totalStudents - present);
   }
 
   const activeTests = await supabase
@@ -61,7 +62,8 @@ exports.dashboard = async (req, res) => {
     .eq('tests.created_by', req.user.id);
 
   res.json({
-    today: { present, absent },
+    section_id: cr.section_id,
+    today: { present, absent, total: totalStudents },
     active_tests: activeTests.count || 0,
     pending_submissions: pending.count || 0,
     active_session: active

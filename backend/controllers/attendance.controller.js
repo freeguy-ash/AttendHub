@@ -5,9 +5,11 @@ exports.start = async (req, res) => res.status(201).json(await attendanceService
 exports.stop = async (req, res) => res.json(await attendanceService.stopSession(req.user, req.params.id));
 exports.mark = async (req, res) => res.json(await attendanceService.markAttendance(req.user, req.body));
 
+exports.list = async (req, res) => res.json(await attendanceService.listSessions(req.user));
+
 exports.live = async (req, res) => {
-  const { present, total } = await attendanceService.getSessionAttendance(req.user, req.params.id);
-  res.json({ present, total });
+  const { session, present, absent, total } = await attendanceService.getSessionAttendance(req.user, req.params.id);
+  res.json({ session, present, absent, total });
 };
 
 exports.exportCsv = async (req, res) => {
@@ -22,5 +24,6 @@ exports.exportCsv = async (req, res) => {
     { key: 'status', label: 'Status' },
     { key: 'marked_time', label: 'Marked At' },
   ]);
-  sendCsv(res, `attendance-${session.subjects.name}-${session.session_date}.csv`.replace(/[^\w.-]/g, '_'), csv);
+  const subjectSlug = session.subjects?.name || 'attendance';
+  sendCsv(res, `attendance-${subjectSlug}-${session.session_date}.csv`.replace(/[^\w.-]/g, '_'), csv);
 };

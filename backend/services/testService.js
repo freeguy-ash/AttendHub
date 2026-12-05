@@ -2,15 +2,9 @@ const supabase = require('../config/supabase');
 const AppError = require('../utils/AppError');
 const { unwrap } = require('../utils/db');
 const { gradeSession } = require('./gradingService');
+const { timeStatus } = require('../utils/time');
 
 // ---------- helpers ----------
-
-// upcoming / active / expired, decided with the SERVER clock
-function timeStatus(test, nowMs = Date.now()) {
-  if (nowMs < new Date(test.start_time).getTime()) return 'upcoming';
-  if (nowMs > new Date(test.expiry_time).getTime()) return 'expired';
-  return 'active';
-}
 
 const countOf = (t) => t.questions?.[0]?.count ?? 0;
 
@@ -18,7 +12,7 @@ async function getManageableTest(user, testId) {
   const test = unwrap(
     await supabase
       .from('tests')
-      .select('id, name, created_by, total_marks, results_released, is_published')
+      .select('id, name, created_by, total_marks, results_released, is_published, start_time, expiry_time, duration_minutes, subjects(name, code)')
       .eq('id', testId)
       .maybeSingle()
   );
@@ -43,30 +37,45 @@ async function listForStudent(student) {
   const tests = unwrap(
     await supabase
       .from('tests')
-      .select('id, name, description, start_time, expiry_time, duration_minutes, total_marks, results_released, subjects(name), questions(count)')
+      .select('id, name, description, start_time, expiry_time, duration_minutes, total_marks, results_released, subjects(name, code), questions(count)')
       .eq('is_published', true)
       .order('start_time', { ascending: false })
   );
-  const sessions = unwrap(await supabase.from('test_sessions').select('test_id, status').eq('student_id', student.id));
+  const sessions = unwrap(
+    await supabase.from('test_sessions').select('id, test_id, status, deadline, answers(count)').eq('student_id', student.id)
+  );
+  const nowMs = Date.now();
+  // Auto-finalize any expired in-progress sessions for this student immediately
+  for (const s of sessions) {
+    if (s.status === 'in_progress' && new Date(s.deadline).getTime() <= nowMs) {
+      const full = unwrap(await supabase.from('test_sessions').select('*').eq('id', s.id).maybeSingle());
+      if (full && full.status === 'in_progress') {
+        await finalizeSession(full, { auto: true });
+        s.status = 'auto_submitted';
+      }
+    }
+  }
   const results = unwrap(await supabase.from('results').select('test_id, marks_obtained').eq('student_id', student.id));
-  const sessionOf = new Map(sessions.map((s) => [s.test_id, s.status]));
+  const sessionOf = new Map(sessions.map((s) => [s.test_id, s]));
   const marksOf = new Map(results.map((r) => [r.test_id, r.marks_obtained]));
 
   return tests.map((t) => {
     const sess = sessionOf.get(t.id);
-    const done = sess === 'submitted' || sess === 'auto_submitted';
+    const done = sess?.status === 'submitted' || sess?.status === 'auto_submitted';
     return {
       id: t.id,
       name: t.name,
       subject: t.subjects?.name,
+      subject_code: t.subjects?.code || '',
       description: t.description,
       start_time: t.start_time,
       expiry_time: t.expiry_time,
       duration_minutes: t.duration_minutes,
       total_marks: t.total_marks,
       question_count: countOf(t),
-      status: done ? 'completed' : timeStatus(t),
-      in_progress: sess === 'in_progress',
+      status: done ? 'completed' : timeStatus(t, nowMs),
+      in_progress: sess?.status === 'in_progress',
+      answered_count: sess?.answers?.[0]?.count ?? 0,
       results_released: t.results_released,
       // marks stay hidden until the teacher releases them
       marks_obtained: done && t.results_released ? marksOf.get(t.id) ?? null : null,
@@ -118,9 +127,17 @@ async function createTest(user, b) {
 
   const questions = b.questions.map((q, i) => {
     const n = i + 1;
-    if (q.type && q.type !== 'mcq') throw new AppError(400, `Question ${n}: only MCQ is supported right now`);
+    const type = q.type || 'mcq';
+    if (!['mcq', 'true_false'].includes(type)) {
+      throw new AppError(400, `Question ${n}: only MCQ and True/False are supported right now`);
+    }
     const text = String(q.question_text || '').trim();
-    const options = Array.isArray(q.options) ? q.options.map((o) => String(o).trim()) : [];
+    const options =
+      type === 'true_false'
+        ? ['True', 'False']
+        : Array.isArray(q.options)
+          ? q.options.map((o) => String(o).trim())
+          : [];
     const marks = Number(q.marks);
     if (!text) throw new AppError(400, `Question ${n}: question text is empty`);
     if (options.length < 2 || options.length > 6 || options.some((o) => !o) || new Set(options).size !== options.length) {
@@ -128,7 +145,7 @@ async function createTest(user, b) {
     }
     if (!options.includes(q.correct_answer)) throw new AppError(400, `Question ${n}: correct answer must be one of the options`);
     if (!Number.isInteger(marks) || marks < 1 || marks > 100) throw new AppError(400, `Question ${n}: marks must be 1 to 100`);
-    return { type: 'mcq', question_text: text, options, correct_answer: q.correct_answer, marks, position: i };
+    return { type, question_text: text, options, correct_answer: q.correct_answer, marks, position: i };
   });
 
   const test = unwrap(
@@ -235,7 +252,7 @@ async function startTest(student, testId) {
   const test = unwrap(
     await supabase
       .from('tests')
-      .select('id, name, start_time, expiry_time, duration_minutes, is_published')
+      .select('id, name, start_time, expiry_time, duration_minutes, is_published, subjects(name, code)')
       .eq('id', testId)
       .maybeSingle()
   );
@@ -280,7 +297,7 @@ async function startTest(student, testId) {
 
   return {
     test_session_id: session.id,
-    test: { id: test.id, name: test.name },
+    test: { id: test.id, name: test.name, subject: test.subjects?.name || '', subject_code: test.subjects?.code || '' },
     questions,
     deadline: session.deadline,
     server_time: new Date().toISOString(),
@@ -303,7 +320,7 @@ async function saveAnswer(student, sessionId, body) {
     await supabase.from('questions').select('id, type, options').eq('id', question_id).eq('test_id', session.test_id).maybeSingle()
   );
   if (!q) throw new AppError(400, 'That question is not part of this test');
-  if (q.type === 'mcq' && !(q.options || []).includes(answer)) throw new AppError(400, 'Invalid option');
+  if (['mcq', 'true_false'].includes(q.type) && !(q.options || []).includes(answer)) throw new AppError(400, 'Invalid option');
 
   unwrap(
     await supabase
@@ -330,6 +347,75 @@ async function submitTest(student, sessionId) {
   };
 }
 
+// Question-by-question review, ONLY after the teacher releases results
+async function getStudentReview(student, testId) {
+  const test = unwrap(
+    await supabase
+      .from('tests')
+      .select('id, name, total_marks, is_published, results_released, subjects(name, code)')
+      .eq('id', testId)
+      .maybeSingle()
+  );
+  if (!test || !test.is_published) throw new AppError(404, 'Test not found');
+  if (!test.results_released) throw new AppError(403, 'Results have not been released yet');
+
+  const session = unwrap(
+    await supabase
+      .from('test_sessions')
+      .select('id, status, submitted_time, time_spent_seconds')
+      .eq('test_id', testId)
+      .eq('student_id', student.id)
+      .maybeSingle()
+  );
+  if (!session || session.status === 'in_progress') {
+    throw new AppError(404, 'No completed attempt found for this test');
+  }
+
+  const result = await ensureResult(session);
+  const questions = unwrap(
+    await supabase
+      .from('questions')
+      .select('id, type, question_text, options, correct_answer, marks')
+      .eq('test_id', testId)
+      .order('position')
+  );
+  const answers = unwrap(
+    await supabase.from('answers').select('question_id, answer, is_correct, marks_awarded').eq('test_session_id', session.id)
+  );
+  const ansMap = new Map(answers.map((a) => [a.question_id, a]));
+
+  return {
+    test: {
+      id: test.id,
+      name: test.name,
+      subject: test.subjects?.name || '',
+      subject_code: test.subjects?.code || '',
+      total_marks: test.total_marks,
+    },
+    result: {
+      marks_obtained: result.marks_obtained,
+      total_marks: result.total_marks,
+      status: session.status,
+      submitted_time: session.submitted_time,
+      time_spent_seconds: session.time_spent_seconds,
+    },
+    questions: questions.map((q) => {
+      const a = ansMap.get(q.id);
+      return {
+        id: q.id,
+        type: q.type,
+        question_text: q.question_text,
+        options: q.options,
+        marks: q.marks,
+        correct_answer: q.correct_answer,
+        student_answer: a?.answer ?? null,
+        is_correct: a?.is_correct ?? false,
+        marks_awarded: a?.marks_awarded ?? 0,
+      };
+    }),
+  };
+}
+
 // ---------- CR / teacher monitoring ----------
 
 async function monitor(user, testId) {
@@ -346,8 +432,8 @@ async function monitor(user, testId) {
   const rows = sessions.map((s) => {
     const r = Array.isArray(s.results) ? s.results[0] : s.results;
     return {
-      full_name: s.students.users.full_name,
-      roll_number: s.students.roll_number,
+      full_name: s.students?.users?.full_name || 'Unknown',
+      roll_number: s.students?.roll_number || '—',
       login_time: s.login_time,
       status: s.status,
       submitted_time: s.submitted_time,
@@ -356,7 +442,16 @@ async function monitor(user, testId) {
     };
   });
   return {
-    test: { id: test.id, name: test.name, total_marks: test.total_marks, results_released: test.results_released },
+    test: {
+      id: test.id,
+      name: test.name,
+      subject: test.subjects?.name || '',
+      subject_code: test.subjects?.code || '',
+      total_marks: test.total_marks,
+      duration_minutes: test.duration_minutes,
+      results_released: test.results_released,
+      is_published: test.is_published,
+    },
     rows,
   };
 }
@@ -369,6 +464,6 @@ async function releaseResults(user, testId) {
 }
 
 module.exports = {
-  listForStudent, listForManage, createTest, setPublish, deleteTest,
-  startTest, saveAnswer, submitTest, monitor, releaseResults, autoSubmitExpired,
+  timeStatus, listForStudent, listForManage, createTest, setPublish, deleteTest,
+  startTest, saveAnswer, submitTest, getStudentReview, monitor, releaseResults, autoSubmitExpired,
 };

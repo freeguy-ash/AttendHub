@@ -92,16 +92,50 @@ async function getSessionAttendance(user, sessionId) {
   );
 
   const present = rows.map((r) => ({
-    roll_number: r.students.roll_number,
-    full_name: r.students.users.full_name,
+    roll_number: r.students?.roll_number || '—',
+    full_name: r.students?.users?.full_name || 'Unknown',
     marked_time: r.marked_time,
   }));
   const presentIds = new Set(rows.map((r) => r.student_id));
   const absent = roster
     .filter((s) => !presentIds.has(s.id))
-    .map((s) => ({ roll_number: s.roll_number, full_name: s.users.full_name }));
+    .map((s) => ({ roll_number: s.roll_number, full_name: s.users?.full_name || 'Unknown' }));
 
   return { session, present, absent, total: roster.length };
+}
+
+// Recent sessions list for CR (their own) or teacher/admin (all), with counts
+async function listSessions(user, limit = 15) {
+  await expireOldSessions();
+  let query = supabase
+    .from('class_sessions')
+    .select('id, section_id, session_date, session_code, start_time, expiry_time, status, subjects(name, code), class_sections(name), attendance(count)')
+    .order('start_time', { ascending: false })
+    .limit(limit);
+  if (user.role === 'cr') {
+    const cr = await getStudentByUser(user.id);
+    query = query.eq('cr_id', cr.id);
+  }
+  const sessions = unwrap(await query);
+  const sectionIds = [...new Set(sessions.map((s) => s.section_id))];
+  const counts = new Map();
+  if (sectionIds.length) {
+    const studs = unwrap(await supabase.from('students').select('section_id').in('section_id', sectionIds));
+    studs.forEach((st) => counts.set(st.section_id, (counts.get(st.section_id) || 0) + 1));
+  }
+  return sessions.map((s) => ({
+    id: s.id,
+    session_date: s.session_date,
+    session_code: s.session_code,
+    start_time: s.start_time,
+    expiry_time: s.expiry_time,
+    status: s.status,
+    subject: s.subjects?.name || '—',
+    subject_code: s.subjects?.code || '',
+    section: s.class_sections?.name || '—',
+    present_count: s.attendance?.[0]?.count ?? 0,
+    total_count: counts.get(s.section_id) || 0,
+  }));
 }
 
 // Student marks attendance: roll number + session code
@@ -152,4 +186,4 @@ async function markAttendance(user, body) {
   return { subject: session.subjects.name, marked_time: data.marked_time };
 }
 
-module.exports = { expireOldSessions, startSession, stopSession, getSessionAttendance, markAttendance };
+module.exports = { expireOldSessions, startSession, stopSession, getSessionAttendance, listSessions, markAttendance };

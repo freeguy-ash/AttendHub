@@ -9,6 +9,7 @@ exports.start = async (req, res) => res.json(await testService.startTest(await g
 exports.answer = async (req, res) =>
   res.json(await testService.saveAnswer(await getStudentByUser(req.user.id), req.params.id, req.body));
 exports.submit = async (req, res) => res.json(await testService.submitTest(await getStudentByUser(req.user.id), req.params.id));
+exports.review = async (req, res) => res.json(await testService.getStudentReview(await getStudentByUser(req.user.id), req.params.id));
 
 // ----- CR / teacher / admin -----
 exports.manage = async (req, res) => res.json(await testService.listForManage(req.user));

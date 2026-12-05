@@ -34,7 +34,7 @@ function perStudent({ students, finished, attendance }) {
     const attended = presentByStudent.get(st.id) || 0;
     return {
       roll_number: st.roll_number,
-      full_name: st.users.full_name,
+      full_name: st.users?.full_name || 'Unknown',
       section: st.class_sections?.name || '',
       attended,
       total,
@@ -64,10 +64,8 @@ async function getSummary() {
   });
   const attendance_by_subject = [...bySubject.entries()].map(([subject, v]) => ({ subject, percentage: pct(v.present, v.possible) }));
 
-  const low_attendance = perStudent(data)
-    .filter((s) => s.total > 0 && s.percentage < 75)
-    .sort((a, b) => a.percentage - b.percentage)
-    .slice(0, 50);
+  const allStudents = perStudent(data).sort((a, b) => a.percentage - b.percentage);
+  const low_attendance = allStudents.filter((s) => s.total > 0 && s.percentage < 75).slice(0, 50);
 
   // test-wise marks
   const results = await fetchAll(() => supabase.from('results').select('test_id, marks_obtained, tests(name)').order('created_at'));
@@ -97,6 +95,7 @@ async function getSummary() {
     attendance_by_subject,
     test_performance,
     low_attendance,
+    students: allStudents,
   };
 }
 

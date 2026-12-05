@@ -9,7 +9,7 @@ export default function StatCard({ label, value, hint, icon: Icon, tone = 'brand
     <div className="card flex items-start justify-between gap-3">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-black/50">{label}</p>
-        <p className="mt-1 font-display text-3xl font-bold">{value}</p>
+        <p className="mt-1 font-display text-3xl font-bold tabular-nums">{value}</p>
         {hint && <p className="mt-1 text-xs text-black/50">{hint}</p>}
       </div>
       {Icon && (

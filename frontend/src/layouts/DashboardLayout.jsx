@@ -27,8 +27,8 @@ export default function DashboardLayout({ group }) {
   const items = NAV[group];
 
   const link = ({ isActive }) =>
-    `flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
-      isActive ? 'bg-brand-600 text-white' : 'text-black/60 hover:bg-black/5'
+    `flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition ${
+      isActive ? 'bg-white text-brand-700 shadow-sm' : 'text-black/60 hover:text-ink'
     }`;
 
   async function handleLogout() {
@@ -38,46 +38,59 @@ export default function DashboardLayout({ group }) {
 
   return (
     <div className="min-h-screen pb-20 md:pb-0">
-      <header className="sticky top-0 z-30 border-b border-black/5 bg-white/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
-          <div className="flex items-center gap-2 font-display text-lg font-bold text-brand-900">
-            <GraduationCap className="text-brand-600" /> AttendHub
+          <div className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-ink">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 text-white shadow-sm">
+              <GraduationCap size={19} />
+            </span>
+            <span>AttendHub</span>
           </div>
-          <nav className="hidden gap-1 md:flex">
+
+          <nav className="hidden items-center gap-1 rounded-full bg-black/[0.04] p-1 md:flex">
             {items.map(({ to, label, icon: Icon, end }) => (
               <NavLink key={to} to={to} end={end} className={link}>
-                <Icon size={16} /> {label}
+                <Icon size={15} /> {label}
               </NavLink>
             ))}
           </nav>
-          <div className="flex items-center gap-3">
-            <div className="hidden text-right text-xs sm:block">
-              <p className="font-semibold">{user.full_name}</p>
-              <p className="capitalize text-black/50">{user.role}</p>
+
+          <div className="flex items-center gap-2.5">
+            <div className="hidden items-center gap-2 rounded-full border border-black/[0.08] bg-paper px-3 py-1.5 text-xs sm:flex">
+              <span className="h-2 w-2 rounded-full bg-brand-600" />
+              <span className="font-semibold text-ink">{user.full_name}</span>
+              {user.roll_number ? (
+                <span className="font-mono font-semibold text-black/50 tabular-nums">{user.roll_number}</span>
+              ) : null}
+              <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-brand-700">
+                {user.role}
+              </span>
             </div>
-            <button onClick={handleLogout} className="btn-ghost !px-3" aria-label="Log out">
+            <button onClick={handleLogout} className="btn-ghost !rounded-full !px-3 !py-2" aria-label="Log out" title="Log out">
               <LogOut size={16} />
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
         <Outlet />
       </main>
 
       {/* Mobile bottom tabs */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-black/5 bg-white p-2 md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-black/[0.06] bg-white/95 p-2 backdrop-blur md:hidden">
         {items.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             className={({ isActive }) =>
-              `flex flex-col items-center gap-0.5 rounded-lg px-4 py-1 text-[11px] font-medium ${isActive ? 'text-brand-600' : 'text-black/50'}`
+              `flex flex-col items-center gap-0.5 rounded-xl px-4 py-1.5 text-[11px] font-semibold transition ${
+                isActive ? 'bg-brand-50 text-brand-700' : 'text-black/50'
+              }`
             }
           >
-            <Icon size={20} /> {label}
+            <Icon size={19} /> {label}
           </NavLink>
         ))}
       </nav>

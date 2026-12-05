@@ -4,12 +4,15 @@
 create extension if not exists "pgcrypto";
 
 -- Reusable trigger: keeps updated_at current on every UPDATE
-create or replace function set_updated_at() returns trigger as $$
+create or replace function public.set_updated_at() returns trigger
+language plpgsql
+set search_path = ''
+as $$
 begin
   new.updated_at = now();
   return new;
 end;
-$$ language plpgsql;
+$$;
 
 -- ENUM-like types
 create type user_role as enum ('student', 'cr', 'teacher', 'admin');
@@ -69,6 +72,8 @@ create table subjects (
   updated_at timestamptz not null default now()
 );
 
+create index idx_subjects_teacher on subjects(teacher_id);
+
 -- ATTENDANCE SESSIONS (started by CR)
 create table class_sessions (
   id uuid primary key default gen_random_uuid(),
@@ -86,6 +91,8 @@ create table class_sessions (
 );
 create index idx_class_sessions_lookup on class_sessions(session_code, status);
 create index idx_class_sessions_section_date on class_sessions(section_id, session_date);
+create index idx_class_sessions_cr on class_sessions(cr_id);
+create index idx_class_sessions_subject on class_sessions(subject_id);
 -- Only one active code at a time can use the same value
 create unique index uq_active_session_code on class_sessions(session_code) where status = 'active';
 
@@ -123,6 +130,7 @@ create table tests (
   check (expiry_time > start_time)
 );
 create index idx_tests_subject on tests(subject_id);
+create index idx_tests_created_by on tests(created_by);
 
 create table questions (
   id uuid primary key default gen_random_uuid(),
@@ -154,6 +162,7 @@ create table test_sessions (
   unique (test_id, student_id)        -- one attempt per student
 );
 create index idx_test_sessions_test on test_sessions(test_id, status);
+create index idx_test_sessions_student on test_sessions(student_id);
 
 create table answers (
   id uuid primary key default gen_random_uuid(),
@@ -166,6 +175,7 @@ create table answers (
   updated_at timestamptz not null default now(),
   unique (test_session_id, question_id)
 );
+create index idx_answers_question on answers(question_id);
 
 create table results (
   id uuid primary key default gen_random_uuid(),
@@ -178,6 +188,7 @@ create table results (
   updated_at timestamptz not null default now()
 );
 create index idx_results_student on results(student_id);
+create index idx_results_test on results(test_id);
 
 -- updated_at triggers
 do $$

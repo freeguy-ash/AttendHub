@@ -18,7 +18,7 @@ async function getRecords(student) {
   const sessions = await fetchAll(() =>
     supabase
       .from('class_sessions')
-      .select('id, session_date, status, expiry_time, start_time, subjects(name)')
+      .select('id, session_date, status, expiry_time, start_time, subjects(name, code)')
       .eq('section_id', student.section_id)
       .order('start_time', { ascending: false })
   );
@@ -33,7 +33,9 @@ async function getRecords(student) {
     const stillOpen = s.status === 'active' && new Date(s.expiry_time).getTime() > now;
     return {
       date: s.session_date,
+      start_time: s.start_time,
       subject: s.subjects?.name || '—',
+      subject_code: s.subjects?.code || '',
       marked_time: marked || null,
       status: marked ? 'present' : stillOpen ? 'pending' : 'absent',
     };
@@ -54,6 +56,19 @@ async function getDashboard(userId) {
   const total = counted.length;
   const percentage = total ? Math.round((attended / total) * 100) : 100;
 
+  // Subject-wise attendance breakdown
+  const bySubject = new Map();
+  for (const r of counted) {
+    const key = r.subject;
+    const row = bySubject.get(key) || { subject: r.subject, code: r.subject_code, attended: 0, total: 0 };
+    row.total += 1;
+    if (r.status === 'present') row.attended += 1;
+    bySubject.set(key, row);
+  }
+  const subject_breakdown = [...bySubject.values()]
+    .map((s) => ({ ...s, percentage: s.total ? Math.round((s.attended / s.total) * 100) : 100 }))
+    .sort((a, b) => a.percentage - b.percentage);
+
   // average of released results, as a percentage
   const results = unwrap(
     await supabase
@@ -70,12 +85,26 @@ async function getDashboard(userId) {
   const tests = await testService.listForStudent(student);
   const active_tests = tests
     .filter((t) => t.status === 'active')
-    .map((t) => ({ id: t.id, name: t.name, subject: t.subject, expiry_time: t.expiry_time, in_progress: t.in_progress }));
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      subject: t.subject,
+      subject_code: t.subject_code,
+      expiry_time: t.expiry_time,
+      duration_minutes: t.duration_minutes,
+      question_count: t.question_count,
+      answered_count: t.answered_count,
+      in_progress: t.in_progress,
+    }));
 
   return {
     attendance: { percentage, attended, missed: total - attended, total },
+    subject_breakdown,
     average_score,
-    today: records.filter((r) => r.date === todayStr()).map((r) => ({ subject: r.subject, status: r.status })),
+    graded_tests_count: scored.length,
+    today: records
+      .filter((r) => r.date === todayStr())
+      .map((r) => ({ subject: r.subject, code: r.subject_code, start_time: r.start_time, status: r.status })),
     active_tests,
     server_time: new Date().toISOString(),
   };

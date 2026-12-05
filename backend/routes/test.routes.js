@@ -12,6 +12,7 @@ const teacherOnly = requireRole('teacher', 'admin');
 // student
 router.get('/tests', auth, requireRole('student'), asyncHandler(c.listForStudent));
 router.post('/tests/:id/start', auth, requireRole('student'), asyncHandler(c.start));
+router.get('/tests/:id/review', auth, requireRole('student'), asyncHandler(c.review));
 router.put('/test-sessions/:id/answer', auth, requireRole('student'), asyncHandler(c.answer));
 router.post('/test-sessions/:id/submit', auth, requireRole('student'), asyncHandler(c.submit));
 
